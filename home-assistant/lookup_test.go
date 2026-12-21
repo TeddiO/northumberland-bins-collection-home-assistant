@@ -14,7 +14,7 @@ import (
 
 func TestLookupCooldown(t *testing.T) {
 	var gets atomic.Int32
-	ncc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := mockClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
 			if gets.Add(1) == 1 {
 				w.WriteHeader(503)
@@ -25,14 +25,9 @@ func TestLookupCooldown(t *testing.T) {
 		}
 		fmt.Fprint(w, "No upcoming bin collection days available for your address")
 	}))
-	defer ncc.Close()
-	client, err := newClient(ncc.URL, false)
-	if err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
 	client.now = func() time.Time { return now }
-	s := &lookupService{client: client, uprn: "123"}
+	s := &lookupService{client: client, uprn: "test-only"}
 	handler := ingressOnly(s.routes())
 	call := func(method, path, addr string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -85,7 +80,7 @@ func TestSupervisorAndSensorRecovery(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/addons/self/info" {
-			fmt.Fprint(w, `{"result":"ok","data":{"options":{"uprn":"0123"},"ingress_port":62042}}`)
+			fmt.Fprint(w, `{"result":"ok","data":{"options":{"uprn":"test-only"},"ingress_port":62042}}`)
 			return
 		}
 		id, ok := strings.CutPrefix(r.URL.Path, "/core/api/states/sensor.northumberland_next_")
@@ -110,7 +105,7 @@ func TestSupervisorAndSensorRecovery(t *testing.T) {
 	defer server.Close()
 	ha := &homeAssistant{client: server.Client(), token: "secret", baseURL: server.URL}
 	info, err := ha.info()
-	if err != nil || info.Options.UPRN != "0123" || info.IngressPort != 62042 {
+	if err != nil || info.Options.UPRN != "test-only" || info.IngressPort != 62042 {
 		t.Fatalf("info: %+v %v", info, err)
 	}
 	result := Result{FetchedAt: time.Now().UTC(), Status: statusOK, Available: true, Collections: []Collection{
