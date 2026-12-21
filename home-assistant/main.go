@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -99,13 +98,16 @@ func main() {
 			Timeout:       10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}}
+
 		info, err := ha.info()
 		if err != nil {
 			log.Fatal(err)
 		}
+
 		if trimmedUPRN == "" {
 			trimmedUPRN = strings.TrimSpace(info.Options.UPRN)
 		}
+
 		*listenAddress = fmt.Sprintf(":%d", info.IngressPort)
 	}
 
@@ -120,6 +122,7 @@ func main() {
 
 	lookups := &lookupService{client: client, uprn: trimmedUPRN}
 	var handler http.Handler = lookups.routes()
+
 	if ha != nil {
 		lookups.changed = make(chan struct{}, 1)
 		go lookups.run(ha)
@@ -322,13 +325,6 @@ func resultFromError(uprn string, now time.Time, err error) Result {
 	}
 
 	return result
-}
-
-func encodeResult(result Result) error {
-	encoder := json.NewEncoder(os.Stdout)
-	encoder.SetIndent("", "  ")
-
-	return encoder.Encode(result)
 }
 
 func parseCSRFToken(reader io.Reader) (string, error) {

@@ -28,6 +28,7 @@ type lookupService struct {
 func (s *lookupService) snapshot() Result {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return s.latest
 }
 
@@ -36,23 +37,29 @@ func (s *lookupService) snapshot() Result {
 func (s *lookupService) lookup(reason string, interval time.Duration) (Result, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	start := s.client.now()
 	if !s.latest.FetchedAt.IsZero() && start.Sub(s.latest.FetchedAt) < interval {
 		if reason == "manual" {
 			log.Print("manual lookup skipped during cooldown")
 			s.requestSync()
 		}
+
 		return s.latest, false
 	}
 
 	log.Printf("fetching NCC collections (%s)", reason)
+
 	result, err := s.client.fetchCollections(context.Background(), s.uprn)
 	if err != nil {
 		result = resultFromError(s.uprn, s.client.now(), err)
 	}
+
 	log.Printf("NCC lookup finished: status=%s collections=%d duration=%s", result.Status, len(result.Collections), s.client.now().Sub(start).Round(time.Millisecond))
+
 	s.latest = result
 	s.requestSync()
+
 	return result, true
 }
 
@@ -65,10 +72,13 @@ func (s *lookupService) requestSync() {
 
 func (s *lookupService) run(ha *homeAssistant) {
 	s.lookup("startup", pollInterval)
+
 	var retry <-chan time.Time
 	var attempts int
+
 	for {
 		next := s.snapshot().FetchedAt.Add(pollInterval)
+
 		select {
 		case <-time.After(time.Until(next)):
 			s.lookup("scheduled", pollInterval)
@@ -77,9 +87,11 @@ func (s *lookupService) run(ha *homeAssistant) {
 			attempts = 0
 		case <-retry:
 		}
+
 		retry = nil
 		if err := ha.syncSensors(s.snapshot()); err != nil {
 			log.Printf("Home Assistant sync failed: %v", err)
+
 			if attempts < 3 {
 				retry = time.After(time.Minute << attempts)
 				attempts++
@@ -95,6 +107,7 @@ func ingressOnly(next http.Handler) http.Handler {
 			http.Error(w, "Supervisor ingress required", http.StatusForbidden)
 			return
 		}
+
 		next.ServeHTTP(w, r)
 	})
 }
@@ -114,20 +127,25 @@ var page = template.Must(template.New("bins").Parse(`<!doctype html>
 
 func (s *lookupService) routes() http.Handler {
 	mux := http.NewServeMux()
+
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
+
 	mux.HandleFunc("GET /collections", func(w http.ResponseWriter, r *http.Request) {
 		result, _ := s.lookup("REST", cooldown)
+
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(result); err != nil {
 			log.Printf("encode response: %v", err)
 		}
 	})
+
 	render := func(w http.ResponseWriter, r *http.Request) {
 		var result Result
 		var message string
+
 		if r.Method == http.MethodPost {
 			var updated bool
 			result, updated = s.lookup("manual", cooldown)
@@ -137,6 +155,7 @@ func (s *lookupService) routes() http.Handler {
 		} else {
 			result = s.snapshot()
 		}
+
 		w.Header().Set("Cache-Control", "no-store")
 		if err := page.Execute(w, struct {
 			Result  Result
@@ -145,7 +164,9 @@ func (s *lookupService) routes() http.Handler {
 			log.Printf("render page: %v", err)
 		}
 	}
+
 	mux.HandleFunc("GET /{$}", render)
 	mux.HandleFunc("POST /{$}", render)
+
 	return mux
 }
