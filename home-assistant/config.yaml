@@ -1,7 +1,7 @@
 name: Northumberland Bins
 slug: northumberland_bins
 description: Fetches bin collection dates from Northumberland County Council
-version: "1.0.2"
+version: "1.1.0"
 
 arch:
   - amd64
@@ -10,6 +10,10 @@ arch:
 startup: application
 boot: auto
 init: false
+homeassistant_api: true
+ingress: true
+ingress_port: 0
+panel_icon: mdi:trash-can-outline
 
 options:
   uprn: ""

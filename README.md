@@ -1,38 +1,23 @@
 # Northumberland Bins for Home Assistant
 
-A Home Assistant app that retrieves upcoming bin collection dates & types from Northumberland County Council.
+Displays upcoming bin collection dates from Northumberland County Council in Home Assistant.
+
+> **Upgrading from 1.0.x to 1.1?** The sensor IDs have changed. [Follow the migration steps](#upgrading-from-10x) to remove the old REST configuration and update your dashboards and automations.
 
 ## Requirements
 
 - Home Assistant OS or another installation with app support
 - A valid property UPRN
-- Access to edit the Home Assistant YAML configuration
 
 ## Find your UPRN
 
 Use [uprn.uk/map](https://uprn.uk/map) or a similar service to find the UPRN for the property.
 
-Northumberland County Council uses a 12-digit address identifier derived from the standard 11-digit UPRN. Add a leading `0` before entering the value into the app.
-
-For example:
-
-```text
-UPRN:
-10001018389
-
-Value required by Northumberland County Council:
-010001018389
-````
+The council uses a 12-digit address identifier. If your UPRN has 11 digits, add a leading `0`. For example, `10001018389` becomes `010001018389`.
 
 ## Install the app
 
-Open:
-
-```text
-Settings → Apps → App store
-```
-
-Open the repository menu in the top-right and add:
+Go to **Settings → Apps → Install app**. Open **⋮ → Repositories** and add the following URL.
 
 ```text
 https://github.com/TeddiO/northumberland-bins-collection-home-assistant
@@ -44,166 +29,44 @@ Find **Northumberland Bins** and install it.
 
 ## Configure the app
 
-Open the installed **Northumberland Bins** app and select the **Configuration** tab.
+On the **Configuration** tab, enter the 12-digit identifier in **uprn**, save and start the app.
 
-Enter the 12-digit address identifier:
+## Sensors
 
-```yaml
-uprn: "<your UPRN>"
-```
+Look in **Developer Tools → States** after the first lookup. Use these entity IDs in dashboards and automations.
 
-Save the configuration and start the app.
+| Entity | Date |
+| --- | --- |
+| `sensor.northumberland_next_bin_collection` | Next collection of any type |
+| `sensor.northumberland_next_general_waste_collection` | General waste |
+| `sensor.northumberland_next_recycling_collection` | Recycling |
+| `sensor.northumberland_next_garden_waste_collection` | Garden waste |
 
-The app log should show:
+The first sensor also has the address, collection list, lookup status, availability and any warning. All four have a `fetched_at` timestamp. A missing date is `unknown`. A failed lookup makes the sensors `unavailable`.
 
-```text
-listening on :8080
-```
+After Home Assistant Core restarts, the sensors return on the next lookup. Select **Refresh collections** to restore them sooner.
 
-## Configure the sensors
+## Refresh collections
 
-Home Assistant must connect to the app using its internal hostname.
+The app looks up collections on startup and every six hours after the latest lookup. To run a lookup yourself, open **Settings → Apps → Northumberland Bins → Open Web UI** and select **Refresh collections**.
 
-Open the installed **Northumberland Bins** app and note the internal hostname shown by Home Assistant.
+For five minutes after each lookup, including failed attempts, **Refresh collections** reuses the last result.
 
-Using a file editor, create:
+## Upgrading from 1.0.x
 
-```text
-/config/northumberland_bins.yaml
-```
+Remove the old Northumberland REST entry or its dedicated `!include` from `configuration.yaml`, keeping any unrelated REST entries. Check the configuration and restart Home Assistant. The old direct URL on port 8080 no longer works in the HA app.
 
-Add the following (`sample-config.yaml`), replacing `<app-hostname>` with the hostname assigned by Home Assistant:
-
-```yaml
-- resource: http://<app-hostname>:8080/collections
-  scan_interval: 21600
-  timeout: 60
-
-  sensor:
-    - name: Next Bin Collection
-      unique_id: northumberland_next_bin_collection
-      device_class: date
-      value_template: >-
-        {{ value_json.collections
-           | map(attribute='date')
-           | first
-           | default('unknown', true) }}
-      json_attributes:
-        - address
-        - status
-        - available
-        - warning
-        - fetched_at
-        - collections
-
-    - name: Next General Waste Collection
-      unique_id: northumberland_next_general_waste_collection
-      device_class: date
-      value_template: >-
-        {{ value_json.collections
-           | selectattr('type', 'equalto', 'general')
-           | map(attribute='date')
-           | first
-           | default('unknown', true) }}
-
-    - name: Next Recycling Collection
-      unique_id: northumberland_next_recycling_collection
-      device_class: date
-      value_template: >-
-        {{ value_json.collections
-           | selectattr('type', 'equalto', 'recycling')
-           | map(attribute='date')
-           | first
-           | default('unknown', true) }}
-
-    - name: Next Garden Waste Collection
-      unique_id: northumberland_next_garden_waste_collection
-      device_class: date
-      value_template: >-
-        {{ value_json.collections
-           | selectattr('type', 'equalto', 'garden')
-           | map(attribute='date')
-           | first
-           | default('unknown', true) }}
-```
-
-Add this to `configuration.yaml`:
-
-```yaml
-rest: !include config/northumberland_bins.yaml
-```
-
-Check the configuration, then restart Home Assistant.
-
-## Enable the sensors
-
-Open:
-
-```text
-Settings → Devices & services → Entities
-```
-
-Search for:
-
-```text
-Northumberland
-```
-
-Enable the sensors if Home Assistant created them in a disabled state.
-
-The following entities should then be available:
-
-```text
-sensor.next_bin_collection
-sensor.next_general_waste_collection
-sensor.next_recycling_collection
-sensor.next_garden_waste_collection
-```
-
-The individual waste sensors contain the next collection date for each waste type.
-
-`Next Bin Collection` also contains the address, status and complete collection list as attributes.
-
-## Polling
-
-Home Assistant requests updated collection data every six hours:
-
-```yaml
-scan_interval: 21600
-```
+Update dashboards and automations to use the IDs above. For example, change `sensor.next_bin_collection` to `sensor.northumberland_next_bin_collection`.
 
 ## Troubleshooting
 
-### The app says that the UPRN is required
+- If no collections appear, check the leading zero in the app configuration and confirm the dates on the [council website](https://bincollection.northumberland.gov.uk/postcode).
+- If the status is `validation_required`, the council is asking for browser validation. Try refreshing later.
+- If a sensor is missing, check the app log for API errors or a conflicting entity ID.
+- If dates look stale, check the sensor's `fetched_at` timestamp and the app's **Log** tab.
 
-Open the app’s **Configuration** tab and confirm that the UPRN has been saved:
+## Standalone Docker
 
-```yaml
-uprn: "<your UPRN>"
-```
+Without Supervisor, the server defaults to port 8080 and fetches on demand. Use `LISTEN_ADDRESS` or `-listen-address` to change the listener. The web page is at `/`, with JSON at `/collections` and a health check at `/health`. Keep the server on a trusted network because it exposes property details without authentication.
 
-Restart the app after saving the configuration.
-
-### No collections are returned
-
-Confirm that:
-
-* the property is within Northumberland
-* the UPRN is correct
-* the leading `0` has been added
-* the app log shows `listening on :8080`
-* Check that NCC have valid data for your location [here](https://bincollection.northumberland.gov.uk/postcode)
-
-### The sensors are unavailable
-
-Confirm that:
-
-* the app is running
-* the hostname in `northumberland_bins.yaml` matches the hostname assigned by Home Assistant
-* the endpoint uses port `8080` and the `/collections` path
-
-### Browser validation is required
-
-Northumberland County Council may occasionally require browser validation or display a CAPTCHA.
-
-When this occurs, the app cannot refresh the collection data and will report a `validation_required` status until the council website allows normal requests again.
+Automatic sensor publishing requires Home Assistant Supervisor.
