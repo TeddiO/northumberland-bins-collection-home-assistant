@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -93,11 +92,23 @@ func main() {
 
 	trimmedUPRN := strings.TrimSpace(*uprn)
 
-	if trimmedUPRN == "" {
-		trimmedUPRN, err = loadHomeAssistantUPRN()
+	var ha *homeAssistant
+	if token := os.Getenv("SUPERVISOR_TOKEN"); token != "" {
+		ha = &homeAssistant{token: token, baseURL: "http://supervisor", client: &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}}
+
+		info, err := ha.info()
 		if err != nil {
 			log.Fatal(err)
 		}
+
+		if trimmedUPRN == "" {
+			trimmedUPRN = strings.TrimSpace(info.Options.UPRN)
+		}
+
+		*listenAddress = fmt.Sprintf(":%d", info.IngressPort)
 	}
 
 	if trimmedUPRN == "" {
@@ -109,27 +120,14 @@ func main() {
 		log.Fatalf("create client: %v", err)
 	}
 
-	handler := http.NewServeMux()
+	lookups := &lookupService{client: client, uprn: trimmedUPRN}
+	var handler http.Handler = lookups.routes()
 
-	handler.HandleFunc("GET /collections", func(writer http.ResponseWriter, request *http.Request) {
-		result, fetchErr := client.fetchCollections(request.Context(), trimmedUPRN)
-		if fetchErr != nil {
-			result = resultFromError(trimmedUPRN, client.now(), fetchErr)
-		}
-
-		writer.Header().Set("Content-Type", "application/json")
-
-		if err := json.NewEncoder(writer).Encode(result); err != nil {
-			log.Printf("encode response: %v", err)
-		}
-	})
-
-	handler.HandleFunc("GET /health", func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set("Content-Type", "application/json")
-		writer.WriteHeader(http.StatusOK)
-
-		_, _ = writer.Write([]byte(`{"status":"ok"}`))
-	})
+	if ha != nil {
+		lookups.changed = make(chan struct{}, 1)
+		go lookups.run(ha)
+		handler = ingressOnly(handler)
+	}
 
 	server := &http.Server{
 		Addr:              *listenAddress,
@@ -142,57 +140,6 @@ func main() {
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
-}
-
-func loadHomeAssistantUPRN() (string, error) {
-	token := os.Getenv("SUPERVISOR_TOKEN")
-	if token == "" {
-		return "", nil
-	}
-
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-
-	return fetchHomeAssistantUPRN(client, token)
-}
-
-func fetchHomeAssistantUPRN(client *http.Client, token string) (string, error) {
-	request, err := http.NewRequest(http.MethodGet, "http://supervisor/addons/self/info", nil)
-	if err != nil {
-		return "", fmt.Errorf("create Home Assistant options request: %w", err)
-	}
-	request.Header.Set("Authorization", "Bearer "+token)
-
-	response, err := client.Do(request)
-	if err != nil {
-		return "", fmt.Errorf("read Home Assistant options from Supervisor: %w", err)
-	}
-	defer response.Body.Close()
-
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("read Home Assistant options from Supervisor: HTTP %d", response.StatusCode)
-	}
-
-	var payload struct {
-		Result string `json:"result"`
-		Data   struct {
-			Options AppOptions `json:"options"`
-		} `json:"data"`
-	}
-
-	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
-		return "", fmt.Errorf("decode Home Assistant options: %w", err)
-	}
-
-	if payload.Result != "ok" {
-		return "", fmt.Errorf("read Home Assistant options from Supervisor: unsuccessful response")
-	}
-
-	return strings.TrimSpace(payload.Data.Options.UPRN), nil
 }
 
 func newClient(baseURL string, debug bool) (*Client, error) {
@@ -378,13 +325,6 @@ func resultFromError(uprn string, now time.Time, err error) Result {
 	}
 
 	return result
-}
-
-func encodeResult(result Result) error {
-	encoder := json.NewEncoder(os.Stdout)
-	encoder.SetIndent("", "  ")
-
-	return encoder.Encode(result)
 }
 
 func parseCSRFToken(reader io.Reader) (string, error) {
